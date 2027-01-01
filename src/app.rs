@@ -1,6 +1,6 @@
 //! Application composition and process startup.
 
-use std::sync::Arc;
+use std::{sync::Arc, thread};
 
 use anyhow::Context;
 use tokio::net::TcpListener;
@@ -8,7 +8,7 @@ use tracing_subscriber::EnvFilter;
 
 use crate::{
     api,
-    application::single_flight::SingleFlight,
+    application::{render_queue::RenderQueue, single_flight::SingleFlight},
     config::Config,
     infrastructure::{
         redis::RedisCache, s3::S3Storage, scheduler::start_cache_cleanup, vips::VipsProcessor,
@@ -26,6 +26,7 @@ struct AppStateInner {
     cache: RedisCache,
     storage: S3Storage,
     single_flight: SingleFlight,
+    render_queue: RenderQueue,
     _image_processor: VipsProcessor,
 }
 
@@ -35,6 +36,8 @@ impl AppState {
         let image_processor = VipsProcessor::new()?;
         let storage = S3Storage::new(&config);
         let cache = RedisCache::connect(&config.redis_url).await?;
+        // Honours container CPU quotas, unlike the core count libvips sees.
+        let cpus = thread::available_parallelism().map_or(1, usize::from);
 
         Ok(Self {
             inner: Arc::new(AppStateInner {
@@ -42,6 +45,7 @@ impl AppState {
                 cache,
                 storage,
                 single_flight: SingleFlight::default(),
+                render_queue: RenderQueue::new(cpus),
                 _image_processor: image_processor,
             }),
         })
@@ -65,6 +69,11 @@ impl AppState {
     /// Returns the in-process single-flight coalescer.
     pub fn single_flight(&self) -> &SingleFlight {
         &self.inner.single_flight
+    }
+
+    /// Returns the limiter for concurrent builds and renders.
+    pub fn render_queue(&self) -> &RenderQueue {
+        &self.inner.render_queue
     }
 }
 
