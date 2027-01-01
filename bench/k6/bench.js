@@ -52,7 +52,9 @@ function url(width, quality) {
 function transformFor(iteration) {
   if (SCENARIO === "warm") return [800, 80];
   // 1800 widths x 40 qualities = 72k unique transforms per image.
-  return [200 + (iteration % 1800), 50 + (Math.floor(iteration / 1800) % 40)];
+  // Stepping by a prime shuffles the widths, so a fast server doesn't reach the
+  // larger (slower) ones sooner than a slow server does.
+  return [200 + ((iteration * 7919) % 1800), 50 + (Math.floor(iteration / 1800) % 40)];
 }
 
 export function setup() {

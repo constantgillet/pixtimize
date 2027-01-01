@@ -52,6 +52,7 @@ Stop everything with `docker compose down -v`.
 ## Reading the results
 
 - Use **ok req/s** (successful responses per second) and **p95/p99** (tail latency) under the same concurrency. Failed requests don't count toward throughput, and an error rate above 1% is flagged with ⚠️. Check that server's logs (`docker compose logs <target>`) before trusting its numbers.
+- **peak MB** is the most memory the server's container used during that run, sampled every couple of seconds with `docker stats`.
 - Check **output KB** (warm runs only, since cold runs mix many widths). A server that produces bigger files at the same quality is doing less compression work, so speed alone doesn't tell the whole story.
 - thumbor runs `BENCH_CPUS` Python processes and encodes with Pillow instead of libvips, so it is expected to be much slower. It's included because it is the reference implementation of this URL style.
 - Run each benchmark at least twice. Results that differ by less than about 5% between servers are noise.
