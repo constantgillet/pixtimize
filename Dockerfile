@@ -31,6 +31,9 @@ RUN apt-get update \
 COPY --from=builder /app/target/release/pixtimize /usr/local/bin/pixtimize
 
 ENV PORT=3000
+# glibc otherwise keeps a separate heap per thread, which roughly doubles the
+# memory used by image processing.
+ENV MALLOC_ARENA_MAX=2
 EXPOSE 3000
 
 CMD ["pixtimize"]

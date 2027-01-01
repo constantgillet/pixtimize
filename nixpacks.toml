@@ -17,6 +17,10 @@ NIXPACKS_NO_MUSL = "1"
 # locate libvips (and its GLib deps) and emit the right `-L` link paths.
 PKG_CONFIG_PATH = "/usr/lib/x86_64-linux-gnu/pkgconfig:/usr/lib/pkgconfig:/usr/share/pkgconfig"
 
+# glibc otherwise keeps a separate heap per thread, which roughly doubles the
+# memory used by image processing.
+MALLOC_ARENA_MAX = "2"
+
 [phases.setup]
 # "..." keeps the Rust provider's default packages and appends ours:
 # - cmake + gcc: required to compile aws-lc-rs (TLS)

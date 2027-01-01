@@ -155,6 +155,12 @@ docker build -t pixtimize .
 docker run --rm -p 3000:3000 --env-file .env pixtimize
 ```
 
+## Performance and memory
+
+Pixtimize renders at most one image per CPU and queues the rest, following the container's CPU limit. Under load, more requests mean a longer wait, not more memory.
+
+The Docker image sets `MALLOC_ARENA_MAX=2`. If you run the binary directly on Linux, set it too: it roughly halves memory use under load.
+
 ## License
 
 Licensed under the [Apache License 2.0](./LICENSE).
