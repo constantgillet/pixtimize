@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.6](https://github.com/constantgillet/pixtimize/compare/v0.1.5...v0.1.6) (2027-01-02)
+
+
+### Performance Improvements
+
+* respond before caching and bound render memory ([#27](https://github.com/constantgillet/pixtimize/issues/27)) ([3c12019](https://github.com/constantgillet/pixtimize/commit/3c12019363ae00a7f51a07169362e413ad37f6ad))
+
 ## [0.1.5](https://github.com/constantgillet/pixtimize/compare/v0.1.4...v0.1.5) (2026-08-18)
 
 
