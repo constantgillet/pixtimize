@@ -28,6 +28,10 @@ impl VipsProcessor {
         // retains memory without offering useful reuse.
         app.cache_set_max(0);
         app.cache_set_max_mem(0);
+        // The render queue already runs one render per CPU. By default libvips
+        // would also start a thread per host core for each of them, ignoring
+        // container CPU quotas.
+        app.concurrency_set(1);
         Ok(Self { _app: app })
     }
 

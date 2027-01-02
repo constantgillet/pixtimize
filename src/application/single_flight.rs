@@ -6,6 +6,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use bytes::Bytes;
 use tokio::sync::{Notify, OnceCell};
 
 use crate::error::AppError;
@@ -33,7 +34,7 @@ struct Flight {
 /// Cloneable payload shared with coalesced waiters.
 #[derive(Clone)]
 pub struct SharedValue {
-    pub bytes: Arc<Vec<u8>>,
+    pub bytes: Bytes,
     pub content_type: String,
 }
 
@@ -125,7 +126,7 @@ mod tests {
                             calls.fetch_add(1, Ordering::SeqCst);
                             tokio::time::sleep(std::time::Duration::from_millis(30)).await;
                             Ok(SharedValue {
-                                bytes: Arc::new(vec![1, 2, 3]),
+                                bytes: Bytes::from_static(&[1, 2, 3]),
                                 content_type: "image/webp".to_owned(),
                             })
                         }
@@ -139,7 +140,7 @@ mod tests {
         assert!(
             results
                 .iter()
-                .all(|value| value.bytes.as_slice() == [1, 2, 3])
+                .all(|value| value.bytes.as_ref() == [1, 2, 3])
         );
     }
 
@@ -170,7 +171,7 @@ mod tests {
                     async move {
                         calls.fetch_add(1, Ordering::SeqCst);
                         Ok(SharedValue {
-                            bytes: Arc::new(vec![9]),
+                            bytes: Bytes::from_static(&[9]),
                             content_type: "image/png".to_owned(),
                         })
                     }
@@ -180,7 +181,7 @@ mod tests {
             .expect("retry after failure");
 
         assert_eq!(calls.load(Ordering::SeqCst), 2);
-        assert_eq!(second.bytes.as_slice(), [9]);
+        assert_eq!(second.bytes.as_ref(), [9]);
     }
 
     #[tokio::test]
@@ -203,7 +204,7 @@ mod tests {
                             started.notify_one();
                             tokio::time::sleep(std::time::Duration::from_millis(80)).await;
                             Ok(SharedValue {
-                                bytes: Arc::new(vec![7]),
+                                bytes: Bytes::from_static(&[7]),
                                 content_type: "image/webp".to_owned(),
                             })
                         }
@@ -224,7 +225,7 @@ mod tests {
                         async move {
                             calls.fetch_add(1, Ordering::SeqCst);
                             Ok(SharedValue {
-                                bytes: Arc::new(vec![0]),
+                                bytes: Bytes::from_static(&[0]),
                                 content_type: "image/png".to_owned(),
                             })
                         }
@@ -242,7 +243,7 @@ mod tests {
             .expect("join")
             .expect("detached build result");
         assert_eq!(calls.load(Ordering::SeqCst), 1);
-        assert_eq!(value.bytes.as_slice(), [7]);
+        assert_eq!(value.bytes.as_ref(), [7]);
     }
 
     async fn join_shared(

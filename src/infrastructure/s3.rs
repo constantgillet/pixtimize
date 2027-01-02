@@ -2,6 +2,7 @@
 
 use aws_sdk_s3::{
     config::{BehaviorVersion, Credentials, Region},
+    operation::get_object::GetObjectOutput,
     primitives::ByteStream,
     types::{Delete, ObjectCannedAcl, ObjectIdentifier},
 };
@@ -48,8 +49,25 @@ impl S3Storage {
 
     /// Fetches the raw bytes stored at `key`.
     pub async fn get(&self, key: &str) -> Result<Bytes, AppError> {
-        let output = self
-            .client
+        read_body(self.open(key).await?.body).await
+    }
+
+    /// Fetches the raw bytes stored at `key`, rejecting objects larger than
+    /// `max_len` bytes before downloading them.
+    pub async fn get_within(&self, key: &str, max_len: usize) -> Result<Bytes, AppError> {
+        let output = self.open(key).await?;
+        let len = output.content_length().unwrap_or(0).max(0) as u64;
+        if len > max_len as u64 {
+            return Err(AppError::PayloadTooLarge(format!(
+                "image exceeds max file size of {max_len} bytes"
+            )));
+        }
+        read_body(output.body).await
+    }
+
+    /// Starts downloading `key`; the body is only transferred as it is read.
+    async fn open(&self, key: &str) -> Result<GetObjectOutput, AppError> {
+        self.client
             .get_object()
             .bucket(&self.bucket)
             .key(key)
@@ -62,14 +80,7 @@ impl S3Storage {
                 } else {
                     AppError::Storage(service_error.to_string())
                 }
-            })?;
-
-        output
-            .body
-            .collect()
-            .await
-            .map(aws_sdk_s3::primitives::AggregatedBytes::into_bytes)
-            .map_err(|error| AppError::Storage(error.to_string()))
+            })
     }
 
     /// Fetches object metadata without downloading its body.
@@ -97,12 +108,7 @@ impl S3Storage {
     }
 
     /// Uploads `data` to a publicly readable object.
-    pub async fn upload(
-        &self,
-        key: &str,
-        data: Vec<u8>,
-        content_type: &str,
-    ) -> Result<(), AppError> {
+    pub async fn upload(&self, key: &str, data: Bytes, content_type: &str) -> Result<(), AppError> {
         self.client
             .put_object()
             .bucket(&self.bucket)
@@ -146,4 +152,11 @@ impl S3Storage {
             .map_err(|error| AppError::Storage(error.into_service_error().to_string()))?;
         Ok(())
     }
+}
+
+async fn read_body(body: ByteStream) -> Result<Bytes, AppError> {
+    body.collect()
+        .await
+        .map(aws_sdk_s3::primitives::AggregatedBytes::into_bytes)
+        .map_err(|error| AppError::Storage(error.to_string()))
 }

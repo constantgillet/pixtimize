@@ -1,12 +1,11 @@
 //! Render-image use case.
 
 use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
+
+use bytes::Bytes;
 
 use crate::{
     app::AppState,
@@ -43,7 +42,7 @@ pub struct RenderImageRequest<'a> {
 
 /// Rendered image data and metadata returned to the transport layer.
 pub struct RenderedImage {
-    pub body: Option<Vec<u8>>,
+    pub body: Option<Bytes>,
     pub content_length: u64,
     pub content_type: String,
 }
@@ -92,7 +91,7 @@ pub async fn execute(
     Ok(RenderedImage {
         content_length: built.bytes.len() as u64,
         content_type: built.content_type,
-        body: (!request.head_only).then(|| built.bytes.as_ref().clone()),
+        body: (!request.head_only).then_some(built.bytes),
     })
 }
 
@@ -117,9 +116,13 @@ async fn build_or_wait(
             }
         }
 
+        // Queue before taking the lock, so its TTL only has to cover the build.
+        // Held until this build returns.
+        let admission = state.render_queue().admit_build().await;
         if let Some(lock) = BuildLock::try_acquire(state.cache(), &lock_key, &owner_id).await? {
-            let result = build_and_store(
+            return build_and_store(
                 state,
+                lock,
                 image_path,
                 cache_path_key,
                 cache_key,
@@ -127,9 +130,8 @@ async fn build_or_wait(
                 format,
             )
             .await;
-            lock.release().await;
-            return result;
         }
+        drop(admission);
 
         if Instant::now() >= deadline {
             return Err(AppError::ImageProcessing(
@@ -141,8 +143,14 @@ async fn build_or_wait(
     }
 }
 
+/// Renders the image and returns it right away, persisting it in the background.
+///
+/// `lock` is released once the result is cached (or immediately on an early
+/// return, through [`BuildLock`]'s `Drop`), so other instances keep waiting for
+/// the cached result instead of rendering it again.
 async fn build_and_store(
     state: &AppState,
+    lock: BuildLock,
     image_path: &str,
     cache_path_key: &str,
     cache_key: &str,
@@ -158,30 +166,61 @@ async fn build_and_store(
         }
     }
 
-    let source = state.storage().get(image_path).await?;
-    if source.len() > MAX_IMAGE_FILE_SIZE {
-        return Err(AppError::PayloadTooLarge(format!(
-            "image exceeds max file size of {MAX_IMAGE_FILE_SIZE} bytes"
-        )));
-    }
+    let source = state
+        .storage()
+        .get_within(image_path, MAX_IMAGE_FILE_SIZE)
+        .await?;
 
+    let render = state.render_queue().admit_render().await;
     let output =
         tokio::task::spawn_blocking(move || VipsProcessor::process(&source, &transformations))
             .await
             .map_err(|error| AppError::ImageProcessing(error.to_string()))??;
+    drop(render);
+    let output = Bytes::from(output);
     let content_type = format.content_type();
-    let entry = CacheEntry::new(cache_path_key, output.len() as u64, content_type);
 
-    state
-        .storage()
-        .upload(cache_path_key, output.clone(), content_type)
-        .await?;
-    state.cache().set(cache_key, &entry).await?;
+    tokio::spawn(persist(
+        state.clone(),
+        lock,
+        cache_path_key.to_owned(),
+        cache_key.to_owned(),
+        output.clone(),
+        content_type,
+    ));
 
     Ok(SharedValue {
-        bytes: Arc::new(output),
+        bytes: output,
         content_type: content_type.to_owned(),
     })
+}
+
+/// Stores a rendered image in S3, records it in Redis, then releases `lock`.
+///
+/// Failures only cost a future cache miss, so they are logged rather than
+/// surfaced: the client already has its image.
+async fn persist(
+    state: AppState,
+    lock: BuildLock,
+    cache_path_key: String,
+    cache_key: String,
+    output: Bytes,
+    content_type: &'static str,
+) {
+    let entry = CacheEntry::new(&cache_path_key, output.len() as u64, content_type);
+    let stored = async {
+        state
+            .storage()
+            .upload(&cache_path_key, output, content_type)
+            .await?;
+        state.cache().set(&cache_key, &entry).await
+    }
+    .await;
+
+    if let Err(error) = stored {
+        tracing::error!(error = %error, key = %cache_path_key, "failed to cache rendered image");
+    }
+    lock.release().await;
 }
 
 async fn load_shared(
@@ -194,7 +233,7 @@ async fn load_shared(
         .content_type
         .unwrap_or_else(|| format.content_type().to_owned());
     Ok(SharedValue {
-        bytes: Arc::new(bytes.to_vec()),
+        bytes,
         content_type,
     })
 }
@@ -230,8 +269,8 @@ async fn serve_cached(
     }
 
     Ok(RenderedImage {
-        body: Some(bytes.to_vec()),
         content_length: bytes.len() as u64,
+        body: Some(bytes),
         content_type: content_type.to_owned(),
     })
 }
